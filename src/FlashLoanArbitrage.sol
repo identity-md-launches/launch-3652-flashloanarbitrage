@@ -15,6 +15,8 @@ import {TokenOps} from "./libraries/TokenOps.sol";
 /// @notice Atomic, noncustodial arbitrage with user-authorized execution and bounded cost reimbursement.
 /// @dev Gas/priority fees are paid by the caller in ETH. `cost` reimburses a user-authorized,
 /// off-chain estimate in loan-token units. It is not an on-chain oracle measurement of gas.
+/// The operator's 10% is taken from gross profit after the lender fee; `cost` is paid out of the
+/// user's 90% only, so no caller-declared cost can shrink the operator share.
 contract FlashLoanArbitrage {
     using TokenOps for address;
 
@@ -98,6 +100,8 @@ contract FlashLoanArbitrage {
     address public pendingOwner;
     address public operator;
     bool public paused = true;
+    /// @notice Set by the first unpause. From then on every configured lender slot is write-once.
+    bool public lendersLocked;
     Phase public phase;
     mapping(Lender => address) public lenders;
     mapping(Venue => mapping(address => bool)) public venues;
@@ -179,16 +183,23 @@ contract FlashLoanArbitrage {
     }
 
     function setPaused(bool value) external onlyOwner idle {
+        if (!value) lendersLocked = true;
         paused = value;
         emit PauseSet(value);
     }
 
-    /// @notice One-time installation per provider, checked against live code by the owner.
+    /// @notice Installation per provider, checked against live code by the owner.
+    /// @dev Until the first unpause the owner may replace a slot or clear it with the zero address, so
+    /// a mis-pasted address can be corrected before any trade can run. After the first unpause a
+    /// configured slot can never change; a slot still empty can be installed once.
     function configureLender(Lender lender, address target) external onlyOwner idle {
-        if (!paused || target == address(this) || target.code.length == 0) revert InvalidConfiguration();
-        if (lenders[lender] != address(0)) revert AlreadyConfigured();
-        for (uint256 i; i < 3; ++i) {
-            if (lenders[Lender(i)] == target) revert InvalidConfiguration();
+        if (!paused) revert InvalidConfiguration();
+        if (lendersLocked && lenders[lender] != address(0)) revert AlreadyConfigured();
+        if (lendersLocked || target != address(0)) {
+            if (target == address(this) || target.code.length == 0) revert InvalidConfiguration();
+            for (uint256 i; i < 3; ++i) {
+                if (lenders[Lender(i)] == target) revert InvalidConfiguration();
+            }
         }
         lenders[lender] = target;
         emit LenderConfigured(lender, target);
@@ -291,10 +302,12 @@ contract FlashLoanArbitrage {
         if (trade.lender != Lender.Balancer) trade.loanToken.approveExact(lender, 0);
 
         uint256 minimum = trade.minNetProfit > rule.minNetProfit ? trade.minNetProfit : rule.minNetProfit;
-        if (grossProfit <= trade.cost) revert InsufficientProfit(0, minimum);
-        uint256 net = grossProfit - trade.cost;
-        uint256 operatorProfit = net / 10;
-        userProfit = net - operatorProfit;
+        // The operator share is fixed by measured gross profit alone. The caller-declared reimbursement
+        // is charged to the user's share, so whoever declares `cost` cannot reduce the operator's 10%.
+        uint256 operatorProfit = grossProfit * OPERATOR_FEE_BPS / BPS;
+        uint256 userShare = grossProfit - operatorProfit;
+        if (userShare <= trade.cost) revert InsufficientProfit(0, minimum);
+        userProfit = userShare - trade.cost;
         if (userProfit < minimum) revert InsufficientProfit(userProfit, minimum);
 
         trade.loanToken.transferExact(msg.sender, trade.cost);

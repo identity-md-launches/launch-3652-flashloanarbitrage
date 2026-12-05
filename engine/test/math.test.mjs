@@ -13,9 +13,15 @@ test('V2 quotes preserve raw decimals and exact-output inversion rounds safely',
   assert.throws(() => v2In(reserveUsdc, reserveEth, reserveUsdc, 30n));
 });
 test('threshold is user profit after reimbursement and operator fee', () => {
-  assert.deepEqual(splitProfit(100n, 10n), { user: 81n, operator: 9n, net: 90n });
-  assert.equal(passesProfit(100n, 10n, 82n, 1n, 2000), false);
-  assert.equal(passesProfit(100n, 10n, 81n, 1n, 2000), true);
+  assert.deepEqual(splitProfit(100n, 10n), { user: 80n, operator: 10n, net: 80n });
+  assert.equal(passesProfit(100n, 10n, 81n, 1n, 2000), false);
+  assert.equal(passesProfit(100n, 10n, 80n, 1n, 2000), true);
+  // A declared cost never lowers the operator share; one the user's 90% cannot carry pays nobody.
+  assert.deepEqual(splitProfit(100n, 89n), { user: 1n, operator: 10n, net: 1n });
+  assert.deepEqual(splitProfit(100n, 90n), { user: 0n, operator: 0n, net: 0n });
+  assert.deepEqual(splitProfit(100n, 99n), { user: 0n, operator: 0n, net: -9n });
+  assert.deepEqual(splitProfit(-5n, 3n), { user: 0n, operator: 0n, net: -8n });
+  assert.equal(passesProfit(100n, 90n, 0n, 0n, 2000), false);
   assert.equal(passesProfit(100n, 10n, 1n, 90n, 8999), false);
   assert.equal(passesProfit(10n, 10n, 0n, 0n, 2000), false);
   assert.equal(splitProfit(11n, 0n).user, 10n);

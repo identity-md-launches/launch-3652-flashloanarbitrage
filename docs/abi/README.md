@@ -20,7 +20,7 @@ It includes the constructor, functions, custom errors and events. Constructor en
 | amount | uint256 | Borrowed amount in raw units. |
 | maxLoanFee | uint256 | Upper bound on the actual callback fee. |
 | minNetProfit | uint256 | User-profit floor after costs and the operator share; user rules may impose more. |
-| cost | uint256 | Bounded loan-token reimbursement to the transaction caller. |
+| cost | uint256 | Bounded loan-token reimbursement to the transaction caller, paid from the user's 90% share. |
 | deadline | uint256 | Last allowed Unix timestamp, inclusive. |
 | validUntilBlock | uint256 | Last allowed block, inclusive; at most five ahead when called. |
 | nonce | uint256 | Current `nonces(user)`, invalidated by rule changes or a successful trade. |
@@ -38,6 +38,6 @@ Each leg consumes the actual output of the preceding leg, never a caller-specifi
 
 ## Events and failures
 
-`ArbitrageExecuted` identifies user/token/lender in indexed fields and includes nonce, principal, actual loan fee, gross profit, cost, operator profit and user profit. The engine treats a canonical successful receipt and its event as confirmation, not an RPC submission response.
+`ArbitrageExecuted` identifies user/token/lender in indexed fields and includes nonce, principal, actual loan fee, gross profit, cost, operator profit and user profit, where `operatorProfit = grossProfit / 10` and `userProfit = grossProfit - operatorProfit - cost`. The engine treats a canonical successful receipt and its event as confirmation, not an RPC submission response.
 
-`InsufficientProfit(userProfit, minimum)` covers unprofitable or below-threshold execution. `FeeTooHigh`, `Slippage`, `PartialSwap`, `LoanNotReceived` and `LoanNotRepaid` cover settlement bounds. `InvalidCallback` rejects unsolicited, repeated or altered lender/V4 callbacks. `Unauthorized`, `Paused`, `InvalidNonce` and `Expired` are authorization/lifecycle failures. `NotConfigured` and `AlreadyConfigured` distinguish unset and frozen lender settings. `TokenOps` errors reject failed/false ERC20 calls or unequal transfer deltas. All errors revert atomically; none silently skip a swap.
+`InsufficientProfit(userProfit, minimum)` covers unprofitable or below-threshold execution. `FeeTooHigh`, `Slippage`, `PartialSwap`, `LoanNotReceived` and `LoanNotRepaid` cover settlement bounds. `InvalidCallback` rejects unsolicited, repeated or altered lender/V4 callbacks. `Unauthorized`, `Paused`, `InvalidNonce` and `Expired` are authorization/lifecycle failures. `NotConfigured` and `AlreadyConfigured` distinguish unset and frozen lender settings; `lendersLocked()` is false until the first unpause, while the owner may still correct a slot. `TokenOps` errors reject failed/false ERC20 calls or unequal transfer deltas. All errors revert atomically; none silently skip a swap.

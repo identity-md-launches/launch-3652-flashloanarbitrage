@@ -17,8 +17,11 @@ library TokenOps {
     }
 
     function approveExact(address token, address spender, uint256 amount) internal {
-        // Always reset first, including for USDT-style approvals.
-        callOptional(token, abi.encodeCall(IERC20.approve, (spender, 0)));
+        // Reset first for USDT-style approvals, but only when an allowance is actually left: tokens
+        // such as mainnet BNB reject approve(spender, 0), and a zero allowance needs no reset.
+        if (IERC20(token).allowance(address(this), spender) != 0) {
+            callOptional(token, abi.encodeCall(IERC20.approve, (spender, 0)));
+        }
         if (amount != 0) callOptional(token, abi.encodeCall(IERC20.approve, (spender, amount)));
     }
 

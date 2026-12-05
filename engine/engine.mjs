@@ -115,7 +115,7 @@ export class Engine extends EventEmitter {
         const available = lenders.find(l => l.liquidity === null || l.liquidity >= amount);
         if (!available) return null;
         const gross = quote.amountOut - amount - available.fee(amount);
-        return { score: gross > cost ? splitProfit(gross, cost).user : gross - cost, quote };
+        return { score: splitProfit(gross, cost).net, quote };
       }, this.config.minAmount, rule.maxAmount, this.config);
       if (optimum?.score >= rule.minimum) candidates.push({ route, ...optimum });
     }
@@ -153,7 +153,9 @@ export class Engine extends EventEmitter {
           const [collector] = await this.rpc.call(target, lenderAbi, 'getProtocolFeesCollector', [], block);
           [rate] = await this.rpc.call(collector, lenderAbi, 'getFlashLoanFeePercentage', [], block);
         }
-        result.push({ kind, target, liquidity, fee: amount => kind === 0 ? 0n : kind === 1 ? ceilDiv(amount * rate, 10n ** 18n) : (amount * rate + 5000n) / BPS });
+        // Fees are upper bounds for maxLoanFee, so both are rounded up: Balancer rounds up, and the Aave V3
+        // pool charges up to ceil(amount * premium / 10000) (older releases rounded half-up, never above it).
+        result.push({ kind, target, liquidity, fee: amount => kind === 0 ? 0n : kind === 1 ? ceilDiv(amount * rate, 10n ** 18n) : ceilDiv(amount * rate, BPS) });
       } catch { this.emit('diagnostic', `Lender ${kind} is unavailable at block ${block}`); }
     }
     return result;
@@ -172,9 +174,13 @@ export class Engine extends EventEmitter {
     const estimate = BigInt(await this.rpc.request('eth_estimateGas', [tx, snapshot.block]));
     const gasLimit = ceilDiv(estimate * (BPS + BigInt(c.gasPaddingBps)), BPS);
     if (gasLimit > c.maxGas) throw new Error('Gas limit cap');
-    trade.cost = await this.pools.nativeCost(gasLimit * maxFee, snapshot);
+    // Reimbursement is what the sender can actually be charged: the trade is valid for the next block only,
+    // whose base fee is at most 9/8 of this one, and execution uses about the estimate. The padded limit at
+    // maxFeePerGas stays the go/no-go bound and the sender balance check, but is never paid out.
+    const worstCost = await this.pools.nativeCost(gasLimit * maxFee, snapshot);
+    trade.cost = min(worstCost, await this.pools.nativeCost(estimate * (ceilDiv(head.baseFee * 9n, 8n) + c.priorityFeeWei), snapshot));
     const builderCost = await this.pools.nativeCost(gasLimit * c.priorityFeeWei, snapshot);
-    if (trade.cost > rule.maxCost || !passesProfit(gross, trade.cost, rule.minimum, builderCost, c.maxBuilderTipBps)) throw new Error('Net threshold or builder-tip cap');
+    if (worstCost > rule.maxCost || !passesProfit(gross, worstCost, rule.minimum, builderCost, c.maxBuilderTipBps)) throw new Error('Net threshold or builder-tip cap');
     tx.data = arb.encodeFunctionData('executeArbitrage', [trade]); tx.gas = hex(gasLimit);
     // Exact final calldata, sender, value, gas ceiling and conservative gas price are simulated.
     const raw = await this.rpc.request('eth_call', [tx, snapshot.block]);

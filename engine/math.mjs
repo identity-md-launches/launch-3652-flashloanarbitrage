@@ -9,14 +9,17 @@ export function v2In(output, reserveIn, reserveOut, feeBps) {
   if (output <= 0n || output >= reserveOut || reserveIn <= 0n || feeBps < 0n || feeBps >= BPS) throw new Error('Insufficient pool liquidity');
   return reserveIn * output * BPS / ((reserveOut - output) * (BPS - feeBps)) + 1n;
 }
+/// Mirrors the executor: the operator takes 10% of gross profit (after the lender fee) and the
+/// reimbursed cost comes out of the user's 90% only. `net` is the user's signed result, so a trade the
+/// executor would refuse (net <= 0) pays nobody.
 export function splitProfit(gross, cost) {
-  if (gross <= cost) return { user: 0n, operator: 0n, net: gross - cost };
-  const net = gross - cost, operator = net / 10n;
-  return { user: net - operator, operator, net };
+  const operator = gross > 0n ? gross / 10n : 0n, net = gross - operator - cost;
+  if (net <= 0n) return { user: 0n, operator: 0n, net };
+  return { user: net, operator, net };
 }
 export function passesProfit(gross, cost, minimum, builderCost, maxBuilderTipBps) {
-  return gross > cost && splitProfit(gross, cost).user >= minimum
-    && builderCost * BPS <= gross * BigInt(maxBuilderTipBps);
+  const { user } = splitProfit(gross, cost);
+  return user > 0n && user >= minimum && builderCost * BPS <= gross * BigInt(maxBuilderTipBps);
 }
 
 /// Bounded integer search: geometric samples followed by local interval refinement.

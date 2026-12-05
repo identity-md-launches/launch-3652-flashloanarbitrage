@@ -11,15 +11,15 @@ The required identity fields are `chainId`, `readRpc`, `executor`, `user`, `send
 | Rule field | Units / effect |
 |---|---|
 | `minAmount`, `maxAmount` | Raw loan units; bounded size search. Maximum is further limited by the user's contract rules. |
-| `minNetProfit` | Raw loan units, **user's payout after the 10% operator share**. Stricter on-chain rule wins. |
-| `maxCost` | Maximum gas/priority reimbursement in raw loan units. Stricter on-chain rule wins. |
+| `minNetProfit` | Raw loan units, **user's payout after the 10% operator share (of gross profit) and the reimbursement**. Stricter on-chain rule wins. |
+| `maxCost` | Maximum gas/priority reimbursement in raw loan units, paid from the user's share. The engine holds the padded worst case (`gasLimit * maxFeePerGas`) to this cap, although it reimburses less. Stricter on-chain rule wins. |
 | `maxGasPriceWei` | EIP-1559 fee ceiling. Candidate budget is `2 * observedBaseFee + priorityFeeWei`, and must fit both caps. |
 | `priorityFeeWei` | Per-gas builder/validator tip, included once in the total gas cost. Must be positive for private relay inclusion. |
 | `slippageBps` | Default 30 (0.3%), range 1–500. Each leg has its own positive minimum output. |
 | `costSafetyBps` | Default 1000, range 0–5000. Added to non-native exact-output conversion costs. |
 | `maxBuilderTipBps` | Default 2000, strictly below 9000. Rejects contested bidding. |
 | `maxGas` | Default 1,500,000, absolute bound on estimated and simulated transaction gas. |
-| `gasPaddingBps` | Default 2500. `ceil(estimate * 1.25)` is used for final simulation and signing. |
+| `gasPaddingBps` | Default 2500. `ceil(estimate * 1.25)` is the gas limit used for final simulation, signing and the worst-case profit test. The reimbursement is `estimate * (ceil(baseFee * 9 / 8) + priorityFeeWei)`, without padding. |
 | `samples`, `refinements` | Default 12 geometric/quadratic-spaced samples, then 10 bounded interval refinement steps. Reverting samples are excluded. |
 | `maxRoutes` | Default 24. Bound on assembled routes per scan, not a liquidity guarantee. Registry ordering matters at the cap. |
 | `pollMs` | Default 1000. Every newly observed head/hash invalidates the previous board, including reorgs. A disconnected reader cannot observe missed heads. |
@@ -38,10 +38,10 @@ Categories are `long-tail`, `new-launch`, `new-venue`, `hook`, `liquidation-disl
 ## Execution lifecycle
 
 1. Verify chain, executor code, token decimals and registered venue dependencies.
-2. Read the user's current rules/nonce and all lender settings at the block. Missing/incompatible lenders are skipped. Read Morpho/Balancer token liquidity, Balancer's current fee collector and Aave's current premium.
+2. Read the user's current rules/nonce and all lender settings at the block. Missing/incompatible lenders are skipped. Read Morpho/Balancer token liquidity, Balancer's current fee collector and Aave's current premium. Both fees are rounded up when used as `maxLoanFee`, as the lenders round them.
 3. Read reserve/price state and obtain exact-input quotes from on-chain pools/quoters. Generate cycles with two to four distinct pools and no repeated intermediate token. Bound size by configuration and the user's rules.
 4. Rank sampled user profits, then try lender order Morpho → Balancer → Aave. Full execution simulation, not availability heuristics, proves each candidate can borrow and repay.
-5. Estimate gas on full executor calldata, add padding, recompute costs, and simulate the exact final calldata. Reject insufficient user payout, oversized gas/cost budgets or excessive tips.
+5. Estimate gas on full executor calldata, add padding, set the reimbursement to the estimate at the next block's highest possible price, test profit against the padded worst case, and simulate the exact final calldata. Reject insufficient user payout, oversized gas/cost budgets or excessive tips.
 6. In live mode, verify the head and sender nonce/balance, sign an EIP-1559 transaction, inspect signed fields, recheck the head and simulate again. Persist the pending hash/nonce **before** submitting privately. There is no live `--once` mode.
 7. Track canonical receipts. A timeout leaves submission uncertain and blocks the nonce. Expiry requires successful private cancellation before reusing a nonce; unknown external nonce consumption pauses further work for operator attention.
 

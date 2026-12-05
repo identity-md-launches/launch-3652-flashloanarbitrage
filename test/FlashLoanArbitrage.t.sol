@@ -133,9 +133,9 @@ contract FlashLoanArbitrageTest is Test {
     function test_MorphoRepaysAndSplitsAfterCosts() public {
         uint256 beforeLender = a.balanceOf(address(morpho));
         uint256 userProfit = _execute(_trade(Arb.Lender.Morpho, 2));
-        assertEq(userProfit, 81e6);
-        assertEq(a.balanceOf(user), 81e6);
-        assertEq(a.balanceOf(admin), 9e6);
+        assertEq(userProfit, 80e6);
+        assertEq(a.balanceOf(user), 80e6);
+        assertEq(a.balanceOf(admin), 10e6);
         assertEq(a.balanceOf(keeper), 10e6);
         assertEq(a.balanceOf(address(morpho)), beforeLender);
         assertEq(morpho.loans(), 1);
@@ -145,7 +145,7 @@ contract FlashLoanArbitrageTest is Test {
     function test_BalancerPushRepaymentIncludesFee() public {
         balancer.configure(5e5, 0);
         uint256 beforeLender = a.balanceOf(address(balancer));
-        assertEq(_execute(_trade(Arb.Lender.Balancer, 2)), 80_550_000);
+        assertEq(_execute(_trade(Arb.Lender.Balancer, 2)), 79_550_000);
         assertEq(a.balanceOf(address(balancer)), beforeLender + 5e5);
         _assertClean(0);
     }
@@ -153,14 +153,14 @@ contract FlashLoanArbitrageTest is Test {
     function test_AavePullRepaymentIncludesFee() public {
         aave.configure(5e5, 0);
         uint256 beforeLender = a.balanceOf(address(aave));
-        assertEq(_execute(_trade(Arb.Lender.Aave, 2)), 80_550_000);
+        assertEq(_execute(_trade(Arb.Lender.Aave, 2)), 79_550_000);
         assertEq(a.balanceOf(address(aave)), beforeLender + 5e5);
         _assertClean(0);
     }
 
     function test_ThreeAndFourLegs() public {
-        assertEq(_execute(_trade(Arb.Lender.Morpho, 3)), 81e6);
-        assertEq(_execute(_trade(Arb.Lender.Morpho, 4)), 81e6);
+        assertEq(_execute(_trade(Arb.Lender.Morpho, 3)), 80e6);
+        assertEq(_execute(_trade(Arb.Lender.Morpho, 4)), 80e6);
         _assertClean(0);
     }
 
@@ -170,16 +170,16 @@ contract FlashLoanArbitrageTest is Test {
             t.legs[i].venue = Arb.Venue.V3;
             t.legs[i].data = abi.encode(uint24(3000));
         }
-        assertEq(_execute(t), 81e6);
+        assertEq(_execute(t), 80e6);
         _assertClean(0);
     }
 
     function test_BelowThresholdRollsBackLoanSwapsPayoutAndNonce() public {
         Arb.Trade memory t = _trade(Arb.Lender.Morpho, 2);
-        t.minNetProfit = 81e6 + 1;
+        t.minNetProfit = 80e6 + 1;
         uint256 beforeLender = a.balanceOf(address(morpho));
         uint256 beforeRouter = b.balanceOf(address(router));
-        _expectRevertTrade(abi.encodeWithSelector(Arb.InsufficientProfit.selector, 81e6, 81e6 + 1), t);
+        _expectRevertTrade(abi.encodeWithSelector(Arb.InsufficientProfit.selector, 80e6, 80e6 + 1), t);
         assertEq(a.balanceOf(address(morpho)), beforeLender);
         assertEq(b.balanceOf(address(router)), beforeRouter);
         assertEq(arb.nonces(user), t.nonce);
@@ -190,17 +190,17 @@ contract FlashLoanArbitrageTest is Test {
 
     function test_ExactThresholdSucceeds() public {
         Arb.Trade memory t = _trade(Arb.Lender.Morpho, 2);
-        t.minNetProfit = 81e6;
-        assertEq(_execute(t), 81e6);
+        t.minNetProfit = 80e6;
+        assertEq(_execute(t), 80e6);
     }
 
     function test_UserMinimumCannotBeLoweredByKeeper() public {
         Arb.Rules memory r = _rules();
-        r.minNetProfit = 82e6;
+        r.minNetProfit = 81e6;
         vm.prank(user);
         arb.setRules(address(a), r);
         _expectRevertTrade(
-            abi.encodeWithSelector(Arb.InsufficientProfit.selector, 81e6, 82e6), _trade(Arb.Lender.Morpho, 2)
+            abi.encodeWithSelector(Arb.InsufficientProfit.selector, 80e6, 81e6), _trade(Arb.Lender.Morpho, 2)
         );
     }
 
@@ -216,7 +216,7 @@ contract FlashLoanArbitrageTest is Test {
     function test_IdleBalanceAndIntermediateDustPreserved() public {
         a.mint(address(arb), 77);
         b.mint(address(arb), 99);
-        assertEq(_execute(_trade(Arb.Lender.Morpho, 2)), 81e6);
+        assertEq(_execute(_trade(Arb.Lender.Morpho, 2)), 80e6);
         assertEq(a.balanceOf(address(arb)), 77);
         assertEq(b.balanceOf(address(arb)), 99);
     }
@@ -295,7 +295,7 @@ contract FlashLoanArbitrageTest is Test {
         router.setRate(address(a), address(b), 1, 1);
         router.setRate(address(b), address(a), AMOUNT + profit, AMOUNT);
         Arb.Trade memory t = _trade(Arb.Lender.Morpho, 2);
-        uint256 expected = profit - t.cost - (profit - t.cost) / 10;
+        uint256 expected = profit - profit / 10 - t.cost;
         t.minNetProfit = expected + 1;
         uint256 beforeLender = a.balanceOf(address(morpho));
         uint256 beforeRouter = a.balanceOf(address(router));
@@ -477,13 +477,13 @@ contract FlashLoanArbitrageTest is Test {
 
     function test_V4SettlementAndBothDeltaDirections() public {
         manager.configure(1e12, 1, 0);
-        assertEq(_execute(_v4Trade()), 81e6);
+        assertEq(_execute(_v4Trade()), 80e6);
         Arb.Trade memory t = _trade(Arb.Lender.Morpho, 2);
         t.legs[1].venue = Arb.Venue.V4;
         t.legs[1].target = address(manager);
         t.legs[1].data = _v4Trade().legs[0].data;
         manager.configure(11, 10e12, 0);
-        assertEq(_execute(t), 81e6);
+        assertEq(_execute(t), 80e6);
         _assertClean(0);
     }
 
@@ -513,7 +513,7 @@ contract FlashLoanArbitrageTest is Test {
         arb.setPaused(false);
         vm.stopPrank();
         manager.configure(1e12, 1, 0);
-        assertEq(_execute(t), 81e6);
+        assertEq(_execute(t), 80e6);
     }
 
     function test_OwnerIsExplicitAndDependenciesMayBeAbsentAtDeployment() public {
@@ -583,7 +583,7 @@ contract FlashLoanArbitrageTest is Test {
     ) public {
         uint256 amount = bound(uint256(rawAmount), 1, 1e18);
         uint256 profit = bound(uint256(rawProfit), 2e6, 1e12);
-        uint256 cost = bound(uint256(rawCost), 0, profit - 2e6);
+        uint256 cost = bound(uint256(rawCost), 0, profit - profit / 10 - 1e6);
         Arb.Rules memory r = _rules();
         r.maxCost = profit;
         vm.prank(user);
@@ -596,9 +596,139 @@ contract FlashLoanArbitrageTest is Test {
         router.setRate(address(b), address(a), amount + profit, amount);
         uint256 beforeLender = a.balanceOf(arb.lenders(t.lender));
         uint256 received = _execute(t);
-        assertEq(received, profit - cost - (profit - cost) / 10);
+        assertEq(received, profit - profit / 10 - cost);
+        assertEq(a.balanceOf(admin), profit / 10);
+        assertEq(a.balanceOf(keeper), cost);
         assertEq(a.balanceOf(user) + a.balanceOf(admin) + a.balanceOf(keeper), profit);
         assertEq(a.balanceOf(arb.lenders(t.lender)), beforeLender);
+        _assertClean(0);
+    }
+
+    /// The operator share is 10% of gross profit, whatever reimbursement the caller declares.
+    function test_SelfDeclaredCostCannotReduceOperatorShare() public {
+        Arb.Rules memory r = _rules();
+        r.executor = user;
+        r.maxCost = type(uint256).max;
+        vm.prank(user);
+        arb.setRules(address(a), r);
+        // Gross profit is 100e6. Declaring almost all of it as cost is refused, not paid to the caller.
+        Arb.Trade memory t = _trade(Arb.Lender.Morpho, 2);
+        t.cost = 100e6 - 1;
+        vm.prank(user);
+        vm.expectRevert(abi.encodeWithSelector(Arb.InsufficientProfit.selector, 0, 1e6));
+        arb.executeArbitrage(t);
+        // One unit above what the user's 90% can carry with their own minimum is refused too.
+        t.cost = 89e6 + 1;
+        vm.prank(user);
+        vm.expectRevert(abi.encodeWithSelector(Arb.InsufficientProfit.selector, 1e6 - 1, 1e6));
+        arb.executeArbitrage(t);
+        // The largest cost the user's share can carry still leaves the operator its full 10%.
+        t.cost = 89e6;
+        vm.prank(user);
+        assertEq(arb.executeArbitrage(t), 1e6);
+        assertEq(a.balanceOf(admin), 10e6);
+        assertEq(a.balanceOf(user), 90e6);
+        _assertClean(0);
+    }
+
+    function test_KeeperCostComesOutOfUserShareOnly() public {
+        Arb.Trade memory t = _trade(Arb.Lender.Morpho, 2);
+        t.cost = 0;
+        assertEq(_execute(t), 90e6);
+        assertEq(a.balanceOf(admin), 10e6);
+        t = _trade(Arb.Lender.Morpho, 2);
+        t.cost = 50e6;
+        assertEq(_execute(t), 40e6);
+        assertEq(a.balanceOf(admin), 20e6);
+        assertEq(a.balanceOf(keeper), 50e6);
+        assertEq(a.balanceOf(user), 130e6);
+        _assertClean(0);
+    }
+
+    function test_LenderSlotCorrectableOnlyBeforeFirstUnpause() public {
+        Arb fresh = new Arb(admin);
+        vm.startPrank(admin);
+        // Two addresses pasted into each other's slot.
+        fresh.configureLender(Arb.Lender.Morpho, address(aave));
+        fresh.configureLender(Arb.Lender.Aave, address(morpho));
+        vm.expectRevert(Arb.InvalidConfiguration.selector);
+        fresh.configureLender(Arb.Lender.Morpho, address(morpho));
+        fresh.configureLender(Arb.Lender.Aave, address(0));
+        assertEq(fresh.lenders(Arb.Lender.Aave), address(0));
+        fresh.configureLender(Arb.Lender.Morpho, address(morpho));
+        fresh.configureLender(Arb.Lender.Aave, address(aave));
+        assertEq(fresh.lenders(Arb.Lender.Morpho), address(morpho));
+        assertEq(fresh.lenders(Arb.Lender.Aave), address(aave));
+        // Bad targets stay refused while correction is open.
+        vm.expectRevert(Arb.InvalidConfiguration.selector);
+        fresh.configureLender(Arb.Lender.Balancer, address(fresh));
+        vm.expectRevert(Arb.InvalidConfiguration.selector);
+        fresh.configureLender(Arb.Lender.Balancer, stranger);
+        assertFalse(fresh.lendersLocked());
+
+        // The first unpause locks every configured slot for good, also across later pauses.
+        fresh.setPaused(false);
+        assertTrue(fresh.lendersLocked());
+        vm.expectRevert(Arb.InvalidConfiguration.selector);
+        fresh.configureLender(Arb.Lender.Balancer, address(balancer));
+        fresh.setPaused(true);
+        assertTrue(fresh.lendersLocked());
+        vm.expectRevert(Arb.AlreadyConfigured.selector);
+        fresh.configureLender(Arb.Lender.Morpho, address(balancer));
+        vm.expectRevert(Arb.AlreadyConfigured.selector);
+        fresh.configureLender(Arb.Lender.Aave, address(0));
+        // A slot left empty can still be installed once, never cleared or replaced.
+        vm.expectRevert(Arb.InvalidConfiguration.selector);
+        fresh.configureLender(Arb.Lender.Balancer, address(0));
+        vm.expectRevert(Arb.InvalidConfiguration.selector);
+        fresh.configureLender(Arb.Lender.Balancer, address(morpho));
+        fresh.configureLender(Arb.Lender.Balancer, address(balancer));
+        vm.expectRevert(Arb.AlreadyConfigured.selector);
+        fresh.configureLender(Arb.Lender.Balancer, address(manager));
+        vm.stopPrank();
+        assertEq(fresh.lenders(Arb.Lender.Balancer), address(balancer));
+    }
+
+    /// Tokens such as mainnet BNB revert on approve(spender, 0).
+    function test_ZeroApprovalRejectingTokensAsLoanAndRouteInput() public {
+        a.setRejectZeroApproval(true);
+        b.setRejectZeroApproval(true);
+        assertEq(_execute(_trade(Arb.Lender.Morpho, 2)), 80e6);
+        assertEq(_execute(_trade(Arb.Lender.Aave, 2)), 80e6);
+        assertEq(_execute(_trade(Arb.Lender.Balancer, 3)), 80e6);
+        _assertClean(0);
+    }
+
+    /// A leftover allowance is still cleared, and fails closed when the token refuses the reset.
+    function test_LeftoverAllowanceIsResetOrFailsClosed() public {
+        vm.prank(address(arb));
+        a.approve(address(router), 7);
+        assertEq(_execute(_trade(Arb.Lender.Morpho, 2)), 80e6);
+        _assertClean(0);
+        vm.prank(address(arb));
+        a.approve(address(router), 7);
+        a.setRejectZeroApproval(true);
+        _expectRevertTrade(
+            abi.encodeWithSelector(TokenOps.TokenCallFailed.selector, address(a)),
+            _trade(Arb.Lender.Morpho, 2)
+        );
+    }
+
+    /// Payouts are pushed: an operator the loan token refuses stops trades until the owner replaces it.
+    function test_OperatorRefusedByTokenBlocksUntilOwnerReplacesIt() public {
+        a.setBlockedRecipient(admin);
+        _expectRevertTrade(
+            abi.encodeWithSelector(TokenOps.TokenCallFailed.selector, address(a)),
+            _trade(Arb.Lender.Morpho, 2)
+        );
+        vm.startPrank(admin);
+        arb.setPaused(true);
+        arb.setOperator(stranger);
+        arb.setPaused(false);
+        vm.stopPrank();
+        assertEq(_execute(_trade(Arb.Lender.Morpho, 2)), 80e6);
+        assertEq(a.balanceOf(stranger), 10e6);
+        assertEq(a.balanceOf(admin), 0);
         _assertClean(0);
     }
 }

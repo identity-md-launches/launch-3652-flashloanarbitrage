@@ -25,7 +25,8 @@ test('profitable scan prefers Morpho and simulates final gas and calldata at the
   for (const sim of f.rpc.simulations) {
     assert.equal(sim.block, '0x64'); assert.equal(sim.tx.from, f.c.sender); assert.equal(sim.tx.to, f.c.executor);
     assert.equal(BigInt(sim.tx.gas), 375000n);
-    assert.equal(sim.trade.cost, 375000n * 3_000_000_000n);
+    // Estimated gas (not the padded limit) at the next block's highest base fee (9/8) plus the tip.
+    assert.equal(sim.trade.cost, 300000n * 2_125_000_000n);
     assert.equal(sim.trade.validUntilBlock, 101n);
   }
   assert.equal(f.journal.pending, null);
@@ -33,7 +34,32 @@ test('profitable scan prefers Morpho and simulates final gas and calldata at the
 test('full-execution failure falls back Morpho then Balancer then Aave with actual premium', async () => {
   const f = fixture(); f.rpc.rejectLenders.add(0); f.rpc.rejectLenders.add(1); await scan(f);
   assert.equal(f.engine.opportunities[0].lender, 2);
-  assert.equal(f.rpc.simulations[0].trade.maxLoanFee, f.rpc.simulations[0].trade.amount * 5n / 10000n);
+  const { amount, maxLoanFee } = f.rpc.simulations[0].trade;
+  assert.equal(maxLoanFee, (amount * 5n + 9999n) / 10000n);
+});
+test('lender fee bounds round up like the lenders do', async () => {
+  const f = fixture(); const lenders = await f.engine.lendersAt('0x64');
+  assert.deepEqual(lenders.map(l => l.kind), [0, 1, 2]);
+  // Aave V3 premium of 5 bps, values observed from the mainnet pool for non-round sizes.
+  assert.equal(lenders[2].fee(100000000000000001n), 50000000000001n);
+  assert.equal(lenders[2].fee(1234567890123456789n), 617283945061729n);
+  assert.equal(lenders[2].fee(999n), 1n);
+  assert.equal(lenders[2].fee(1000n), 1n);
+  assert.equal(lenders[2].fee(2000n), 1n);
+  assert.equal(lenders[0].fee(999n), 0n);
+});
+test('reimbursement stays below the padded worst case that gates the trade', async () => {
+  // A cap that covers the reimbursement but not the padded limit at maxFeePerGas still rejects the trade.
+  const c = config(); c.maxCost = 10n ** 15n;
+  const blocked = fixture({ config: c }); await scan(blocked);
+  assert.equal(blocked.engine.opportunities.length, 0);
+  const d = config(); d.maxCost = 470000n * 3_000_000_000n;
+  const open = fixture({ config: d }); await scan(open);
+  assert.ok(open.engine.opportunities.length);
+  for (const o of open.engine.opportunities) {
+    assert.equal(o.cost, 300000n * 2_125_000_000n);
+    assert.ok(o.cost < o.gasLimit * 3_000_000_000n);
+  }
 });
 test('revoked rules, gas cap and unprofitable simulation produce no opportunity', async () => {
   for (const mode of ['disabled', 'gas', 'simulate']) {

@@ -13,6 +13,7 @@ contract MockERC20 is IERC20 {
     bool public noReturn;
     bool public needsReset;
     bool public taxed;
+    bool public rejectZeroApproval;
     address public blockedRecipient;
     address public reentryTarget;
     bytes public reentryData;
@@ -41,11 +42,16 @@ contract MockERC20 is IERC20 {
         reentryData = data;
     }
 
+    function setRejectZeroApproval(bool value) external {
+        rejectZeroApproval = value;
+    }
+
     function setBlockedRecipient(address recipient) external {
         blockedRecipient = recipient;
     }
 
     function approve(address spender, uint256 amount) external returns (bool) {
+        if (rejectZeroApproval) require(amount != 0, "zero approval");
         if (needsReset) require(amount == 0 || allowance[msg.sender][spender] == 0, "reset first");
         allowance[msg.sender][spender] = amount;
         return _result();
