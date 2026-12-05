@@ -9,7 +9,7 @@ contract FlashLoanArbitrageInvariantTest is Test {
 
     function setUp() public {
         handler = new ArbitrageHandler();
-        bytes4[] memory selectors = new bytes4[](15);
+        bytes4[] memory selectors = new bytes4[](16);
         selectors[0] = handler.trade.selector;
         selectors[1] = handler.donate.selector;
         selectors[2] = handler.recover.selector;
@@ -25,6 +25,7 @@ contract FlashLoanArbitrageInvariantTest is Test {
         selectors[12] = handler.unsolicitedCallback.selector;
         selectors[13] = handler.rejectedTrade.selector;
         selectors[14] = handler.reentrantTrade.selector;
+        selectors[15] = handler.lockedLenderChange.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector(address(handler), selectors));
     }
@@ -66,6 +67,13 @@ contract FlashLoanArbitrageInvariantTest is Test {
         handler.invalidate(1);
         handler.unsolicitedCallback(0, bytes32(0));
         handler.unauthorizedAdministration(0);
+        for (uint256 i; i < 12; ++i) {
+            handler.lockedLenderChange(i);
+        }
+        handler.pause(true);
+        for (uint256 i; i < 12; ++i) {
+            handler.lockedLenderChange(i);
+        }
         handler.assertModel();
         assertEq(handler.successfulTrades(), 4);
         assertGe(handler.rejectedTrades(), 15);

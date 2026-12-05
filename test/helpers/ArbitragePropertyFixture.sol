@@ -118,6 +118,19 @@ abstract contract ArbitragePropertyFixture is Test {
         }
     }
 
+    /// @dev Independent model of the payout split: the operator takes 10% of measured gross profit
+    /// (route output minus principal and actual lender fee); the declared cost is paid from the
+    /// user's remaining 90%. Reverts in the model when nothing would be left for the user.
+    function _split(uint256 gross, uint256 cost) internal pure returns (uint256 operatorShare, uint256 user) {
+        operatorShare = gross / 10;
+        user = gross - operatorShare - cost;
+    }
+
+    /// @dev Smallest margin above `cost` that still leaves the user at least one unit.
+    function _minNet(uint256 cost) internal pure returns (uint256) {
+        return cost / 9 + 2;
+    }
+
     function _executeAs(address sender, Arb.Trade memory t) internal returns (uint256) {
         vm.prank(sender);
         return arb.executeArbitrage(t);

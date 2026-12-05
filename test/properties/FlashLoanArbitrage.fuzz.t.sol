@@ -32,8 +32,8 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         uint32 seed
     ) public {
         uint256 amount = bound(rawAmount, 1, 1e24);
-        uint256 net = bound(rawNet, 1, 1e24);
         uint256 cost = bound(rawCost, 0, 1e20);
+        uint256 net = bound(rawNet, _minNet(cost), 1e24);
         uint256 kind = seed % 3;
         uint256 fee = kind == 0 ? 0 : uint256(rawFee);
         uint256 who = (seed >> 2) % 2;
@@ -62,14 +62,16 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         for (uint256 i = 6; i < accounts.length; ++i) {
             beforeWallets[i] = tokens[0].balanceOf(accounts[i]);
         }
-        uint256 userProfit = net - net / 10;
+        (uint256 operatorShare, uint256 userProfit) = _split(cost + net, cost);
+        assertGt(userProfit, 0);
+        assertEq(operatorShare + userProfit + cost, cost + net, "split must exhaust gross profit");
         vm.expectEmit(true, true, true, true, address(arb));
         emit ArbitrageExecuted(
-            t.user, t.loanToken, t.lender, t.nonce, amount, fee, cost + net, cost, net / 10, userProfit
+            t.user, t.loanToken, t.lender, t.nonce, amount, fee, cost + net, cost, operatorShare, userProfit
         );
         assertEq(_executeAs(sender, t), userProfit);
         for (uint256 i = 6; i < accounts.length; ++i) {
-            uint256 credit = (accounts[i] == sender ? cost : 0) + (accounts[i] == payee ? net / 10 : 0)
+            uint256 credit = (accounts[i] == sender ? cost : 0) + (accounts[i] == payee ? operatorShare : 0)
                 + (accounts[i] == t.user ? userProfit : 0);
             assertEq(tokens[0].balanceOf(accounts[i]), beforeWallets[i] + credit, "wrong beneficiary");
         }
@@ -104,9 +106,9 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         uint32 seed,
         bool ruleSetsMinimum
     ) public {
-        uint256 net = bound(rawNet, 1, 1e24);
+        uint256 net = bound(rawNet, _minNet(cost), 1e24 + uint256(cost));
         uint256 kind = 1 + seed % 2;
-        uint256 userProfit = net - net / 10;
+        (, uint256 userProfit) = _split(uint256(cost) + net, cost);
         Arb.Rules memory r = _defaultRules(keepers[0]);
         if (ruleSetsMinimum) r.minNetProfit = userProfit + 1;
         vm.prank(users[0]);
@@ -148,14 +150,47 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         _assertNoApprovalsOrLock();
     }
 
-    function testFuzz_CostCannotConsumeAllProfit(uint96 rawGross, uint32 seed, bool exceed) public {
+    /// @dev The declared cost is paid from the user's 90% only: a cost equal to (or above) that
+    /// share rejects, the largest accepted cost leaves the user exactly one unit, and in every case
+    /// the operator still receives 10% of gross profit.
+    function testFuzz_CostCannotConsumeUserShareOrOperatorShare(uint96 rawGross, uint32 seed, uint8 excess)
+        public
+    {
         uint256 gross = bound(rawGross, 1, 1e24);
-        Arb.Trade memory t = _makeTrade(0, 1e12, gross + (exceed ? 1 : 0), seed % 3, 2, seed >> 2);
+        (uint256 operatorShare, uint256 userShare) = _split(gross, 0);
+        uint256 over = excess % 3 == 0 ? 0 : excess % 3 == 1 ? operatorShare : operatorShare + 1 + excess;
+        Arb.Trade memory t = _makeTrade(0, 1e12, userShare + over, seed % 3, 2, seed >> 2);
         _price(t, t.amount + gross);
         _revertsAtomically(t, abi.encodeWithSelector(Arb.InsufficientProfit.selector, 0, 1));
-        t.cost = gross - 1;
+        t.cost = userShare - 1;
+        uint256 beforeOperator = tokens[0].balanceOf(operator);
         assertEq(_executeAs(keepers[0], t), 1, "last unit belongs to user");
-        assertEq(tokens[0].balanceOf(operator), 0);
+        assertEq(tokens[0].balanceOf(operator) - beforeOperator, operatorShare, "cost reduced operator share");
+        assertEq(tokens[0].balanceOf(keepers[0]), userShare - 1, "keeper reimbursed beyond user share");
+        _assertNoApprovalsOrLock();
+    }
+
+    /// @dev The operator share depends on gross profit alone, whatever cost a caller declares.
+    function testFuzz_OperatorShareIndependentOfDeclaredCost(uint96 rawGross, uint96 rawCost, uint32 seed)
+        public
+    {
+        uint256 gross = bound(rawGross, 2, 1e24);
+        (uint256 operatorShare, uint256 userShare) = _split(gross, 0);
+        uint256 cost = bound(rawCost, 0, userShare - 1);
+        Arb.Trade memory t = _makeTrade(0, 1e12, cost, seed % 3, 2 + (seed >> 2) % 3, seed >> 4);
+        _price(t, t.amount + gross);
+        address sender = (seed >> 1) % 2 == 0 ? users[0] : keepers[0];
+        uint256 beforeOperator = tokens[0].balanceOf(operator);
+        uint256 beforeUser = tokens[0].balanceOf(users[0]);
+        uint256 beforeSender = tokens[0].balanceOf(sender);
+        assertEq(_executeAs(sender, t), userShare - cost);
+        assertEq(tokens[0].balanceOf(operator) - beforeOperator, operatorShare);
+        if (sender == users[0]) {
+            assertEq(tokens[0].balanceOf(users[0]) - beforeUser, userShare, "self-execution keeps 90%");
+        } else {
+            assertEq(tokens[0].balanceOf(users[0]) - beforeUser, userShare - cost);
+            assertEq(tokens[0].balanceOf(sender) - beforeSender, cost);
+        }
         _assertNoApprovalsOrLock();
     }
 
@@ -260,7 +295,7 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         vm.prank(users[0]);
         arb.setRules(address(tokens[0]), r);
         Arb.Trade memory t = _makeTrade(0, limit, limit, seed % 3, 2, seed >> 6);
-        _price(t, 2 * limit + 100);
+        _price(t, 11 * limit + 1000);
         uint256 mutation = (seed >> 2) % 7;
         bytes4 error_ = Arb.InvalidTrade.selector;
         if (mutation == 0) t.amount = 0;
@@ -282,7 +317,8 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         t.deadline = block.timestamp;
         t.validUntilBlock = block.number + 5;
         vm.txGasPrice(r.maxGasPrice);
-        assertEq(_executeAs(keepers[0], t), 90);
+        (, uint256 userProfit) = _split(10 * limit + 1000, limit);
+        assertEq(_executeAs(keepers[0], t), userProfit);
     }
 
     function testFuzz_Uint256LoanAmountsAboveUserCapFailClosed(uint256 rawAmount) public {
@@ -342,7 +378,8 @@ contract FlashLoanArbitrageFuzzTest is ArbitragePropertyFixture {
         _price(t, t.amount + 7 + net);
         _revertsAtomically(t, abi.encodeWithSelector(TokenOps.TokenCallFailed.selector, address(tokens[0])));
         tokens[0].setBlockedRecipient(address(0));
-        assertEq(_executeAs(keepers[0], t), net - net / 10);
+        (, uint256 userProfit) = _split(7 + net, 7);
+        assertEq(_executeAs(keepers[0], t), userProfit);
         _assertNoApprovalsOrLock();
     }
 

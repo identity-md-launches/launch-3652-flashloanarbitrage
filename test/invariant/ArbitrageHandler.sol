@@ -56,7 +56,8 @@ contract ArbitrageHandler is ArbitragePropertyFixture {
     function trade(uint256 seed, uint96 rawAmount, uint96 rawNet, uint64 cost) external {
         uint256 who = seed % 2;
         uint256 kind = (seed >> 2) % 3;
-        uint256 net = bound(rawNet, 1, 1e24);
+        // Gross profit is cost + net; the margin keeps the user's share above the declared cost.
+        uint256 net = bound(rawNet, _minNet(cost), 1e24);
         uint256 fee = kind == 0 ? 0 : (seed >> 64) % 1e18;
         Arb.Trade memory t =
             _makeTrade(who, bound(rawAmount, 1, 1e24), cost, kind, 2 + (seed >> 4) % 3, seed >> 8);
@@ -68,8 +69,9 @@ contract ArbitrageHandler is ArbitragePropertyFixture {
         bytes memory error_ = _tradeError(who, t);
         bytes memory result = _invoke(sender, abi.encodeCall(arb.executeArbitrage, (t)), error_);
         if (error_.length == 0) {
+            (, uint256 userProfit) = _split(cost + net, cost);
             _check(
-                result.length == 32 && keccak256(result) == keccak256(abi.encode(net - net / 10)),
+                result.length == 32 && keccak256(result) == keccak256(abi.encode(userProfit)),
                 "wrong profit return"
             );
             _creditTrade(who, sender, t, fee, net);
@@ -196,6 +198,22 @@ contract ArbitrageHandler is ArbitragePropertyFixture {
         if (operation == 5) call_ = abi.encodeCall(arb.setHook, (address(router), true));
         if (operation == 6) call_ = abi.encodeCall(arb.recoverToken, (address(tokens[0]), 1));
         _invoke(outsider, call_, abi.encodeWithSelector(Arb.Unauthorized.selector));
+    }
+
+    /// @dev The fixture has unpaused once, so every installed lender slot is permanent: the owner
+    /// cannot replace, swap or clear one, paused or not.
+    function lockedLenderChange(uint256 seed) external {
+        uint256 slot = seed % 3;
+        uint256 choice = (seed >> 2) % 4;
+        address target = choice == 0
+            ? address(0)
+            : choice == 1
+                ? address(router)
+                : choice == 2 ? address(manager) : address(providers[(slot + 1) % 3]);
+        bytes memory error_ = expectedPaused
+            ? abi.encodeWithSelector(Arb.AlreadyConfigured.selector)
+            : abi.encodeWithSelector(Arb.InvalidConfiguration.selector);
+        _invoke(expectedOwner, abi.encodeCall(arb.configureLender, (Arb.Lender(slot), target)), error_);
     }
 
     function staleTrade(uint256 seed) external {
@@ -382,9 +400,10 @@ contract ArbitrageHandler is ArbitragePropertyFixture {
             expectedBalance[i][t.legs[i].target] += t.amount;
             expectedBalance[next][t.legs[i].target] -= output;
         }
+        (uint256 operatorShare, uint256 userProfit) = _split(t.cost + net, t.cost);
         expectedBalance[0][sender] += t.cost;
-        expectedBalance[0][expectedOperator] += net / 10;
-        expectedBalance[0][users[who]] += net - net / 10;
+        expectedBalance[0][expectedOperator] += operatorShare;
+        expectedBalance[0][users[who]] += userProfit;
         ++expectedNonce[who];
         ++expectedLoans[uint256(t.lender)];
         ++successfulTrades;
@@ -429,6 +448,7 @@ contract ArbitrageHandler is ArbitragePropertyFixture {
             assertEq(sum, expectedSupply[i], "tokens escaped the tracked participants");
             assertEq(tokens[i].totalSupply(), expectedSupply[i], "supply changed outside donation action");
         }
+        assertTrue(arb.lendersLocked(), "lender lock reopened");
         for (uint256 i; i < 3; ++i) {
             assertEq(arb.lenders(Arb.Lender(i)), address(providers[i]), "lender changed");
             assertEq(providers[i].loans(), expectedLoans[i], "loan survived rejected trade");
