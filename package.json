@@ -1,0 +1,13 @@
+{
+  "name": "flash-loan-arbitrage-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test engine/test/*.test.mjs",
+    "test:integration": "forge build && node scripts/test-engine-integration.mjs",
+    "start": "node engine/cli.mjs",
+    "abi": "node scripts/export-abi.mjs"
+  }
+}

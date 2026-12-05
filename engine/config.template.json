@@ -1,0 +1,37 @@
+{
+  "chainId": "1",
+  "readRpc": "https://eth.llamarpc.com",
+  "executor": null,
+  "user": null,
+  "sender": null,
+  "loanToken": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+  "wrappedNative": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+  "minAmount": "100000000000000000",
+  "maxAmount": "10000000000000000000",
+  "minNetProfit": "1000000000000000",
+  "maxCost": "20000000000000000",
+  "maxGasPriceWei": "100000000000",
+  "priorityFeeWei": "1000000000",
+  "slippageBps": 30,
+  "costSafetyBps": 1000,
+  "maxBuilderTipBps": 2000,
+  "maxGas": 1500000,
+  "gasPaddingBps": 2500,
+  "pollMs": 1000,
+  "samples": 12,
+  "refinements": 10,
+  "maxRoutes": 24,
+  "confirmations": 2,
+  "statusPort": 8787,
+  "stateDirectory": "engine/state/mainnet",
+  "tokens": [
+    {
+      "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "symbol": "WETH",
+      "decimals": 18,
+      "blueChip": true
+    }
+  ],
+  "pools": [],
+  "costPath": []
+}
